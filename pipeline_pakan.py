@@ -118,12 +118,23 @@ def agregasi(prediksi, panen):
 
 
 # ------------------------------------------------------------------ Dampak panen parsial
-def dampak_panen(biomassa_kg: float, size: float, persen: float) -> dict:
+# Populasi tebar aktual (ekor) per kolam, dari lembar DBASE PARTIAL kolom ACT (workbook DAIMON IMP 7)
+TEBAR = {2: 267444, 4: 270066, 7: 282969, 8: 282969, 9: 136344}
+
+
+def dampak_panen(biomassa_kg: float, size: float, persen: float, tebar: float | None = None) -> dict:
     """Populasi (ekor) dan biomassa (kg) sebelum, dipanen, dan sesudah panen parsial.
-    Populasi sebelum panen = Biomassa x Size (ekor/kg); bagian yang dipanen = persen x populasi sebelum panen,
-    dengan MBW yang sama untuk semua udang, sehingga biomassa dipanen = persen x biomassa sebelum panen."""
+    Populasi sebelum panen (perkiraan) = Biomassa x Size (ekor/kg). Karena Biomassa/Size pada data harian hasil
+    interpolasi, perkiraan ini bisa melebihi populasi tebar (SR > 100%, tidak mungkin); bila `tebar` diberikan,
+    populasi dibatasi maksimum tebar dan biomassa disesuaikan (= populasi / Size).
+    Populasi dipanen = persen x populasi sebelum panen, dengan MBW seragam sehingga biomassa dipanen = persen x biomassa."""
     f = max(0.0, min(float(persen), 100.0)) / 100.0
     pop_sebelum = float(biomassa_kg) * float(size)
     bio_sebelum = float(biomassa_kg)
+    dibatasi = bool(tebar) and pop_sebelum > float(tebar)
+    if dibatasi:
+        pop_sebelum = float(tebar)
+        bio_sebelum = pop_sebelum / float(size)
     return dict(pop_sebelum=pop_sebelum, pop_panen=pop_sebelum * f, pop_sesudah=pop_sebelum * (1 - f),
-                bio_sebelum=bio_sebelum, bio_panen=bio_sebelum * f, bio_sesudah=bio_sebelum * (1 - f))
+                bio_sebelum=bio_sebelum, bio_panen=bio_sebelum * f, bio_sesudah=bio_sebelum * (1 - f),
+                dibatasi=dibatasi)
