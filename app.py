@@ -204,7 +204,9 @@ if tombol and siap and not errors:
     faktor_t = pp.faktor_koreksi(pred, panen) if panen > 0 else 1.0
     final = pred * faktor_t
     dp = pp.dampak_panen(nilai['Biomassa'], nilai['Size'], panen, pp.TEBAR.get(pond))
-    tab_df = pd.DataFrame([{"DOC target": doc_t, "Prediksi XGBoost (kg)": round(pred, 2),
+    _tgl = ({"Tanggal data": f"{tgl_info:%d/%m/%Y}",
+             "Tanggal target": f"{tgl_info + pd.Timedelta(days=1):%d/%m/%Y}"} if tgl_info else {})
+    tab_df = pd.DataFrame([{**_tgl, "DOC target": doc_t, "Prediksi XGBoost (kg)": round(pred, 2),
                             "Panen parsial (%)": f"{float(panen):.2f}" if panen > 0 else "-",
                             "Faktor koreksi": round(faktor_t, 4), "Pakan akhir (kg)": round(final, 2),
                             "Populasi sebelum panen (ekor)": round(dp['pop_sebelum']),
