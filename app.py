@@ -19,6 +19,17 @@ def model():
     return pp.muat_model()
 
 
+@st.cache_data(show_spinner=False)
+def muat_dataset():
+    """Data harian bersih (ada kolom Tanggal) untuk memilih hari dasar berdasarkan tanggal. None bila berkas tidak ada."""
+    try:
+        d = pd.read_excel(BASE / "dataset_5_kolam.xlsx", sheet_name="Data_Bersih")
+        d["Tanggal"] = pd.to_datetime(d["Tanggal"]).dt.date
+        return d.dropna(subset=["Pond", "Tanggal", "DOC"] + list(pp.FITUR))
+    except Exception:
+        return None
+
+
 LUAS = {2: 2500, 4: 2500, 7: 2500, 8: 2500, 9: 2500}
 AWAL = dict(DOC=88, MBW=21, Size=49, Biomassa=3150, Luas=2500, pH_Pagi=8.0, pH_Siang=8.5, Suhu_Pagi=27, Suhu_Siang=28, Pakan=94)
 
@@ -58,28 +69,67 @@ if halaman.startswith("🧪"):
 sb.divider()
 sb.header("Panel Masukan")
 mode = sb.radio("Mode masukan", ["Input manual", "Unggah berkas (CSV/Excel)"])
-nilai, pond, siap = {}, None, True
+nilai, pond, siap, tgl_info = {}, None, True, None
 with sb.expander("ℹ️ Keterangan istilah / fitur"):
     for _k in pp.FITUR:
         st.markdown(f"**{KET[_k][0]}**  \n{KET[_k][1]}")
 
 if mode == "Input manual":
     pond = sb.selectbox("Kolam (Pond)", [2, 4, 7, 8, 9])
+    data_set, baris = muat_dataset(), None
+    if data_set is not None:
+        pakai_tgl = sb.toggle("Pilih tanggal dari dataset", value=True,
+                              help="Aktif: nilai masukan terisi otomatis dari data harian pada tanggal yang dipilih (bisa diubah manual). "
+                                   "Nonaktif: isi semua nilai sendiri.")
+        if pakai_tgl:
+            dk = data_set[data_set["Pond"] == pond].sort_values("Tanggal")
+            if dk.empty:
+                sb.warning(f"Kolam {pond} tidak ada di dataset.")
+            else:
+                awal_tgl = dk[dk["DOC"] == AWAL['DOC']]["Tanggal"]
+                tgl = sb.date_input("Tanggal data (hari dasar)", key=f"tgl_{pond}", format="DD/MM/YYYY",
+                                    value=awal_tgl.iloc[0] if len(awal_tgl) else dk["Tanggal"].max(),
+                                    min_value=dk["Tanggal"].min(), max_value=dk["Tanggal"].max(),
+                                    help="Hanya tanggal yang ada pada dataset kolam ini. Prediksi dibuat untuk hari berikutnya (t+1).")
+                cocok = dk[dk["Tanggal"] == tgl]
+                if cocok.empty:
+                    sb.warning("Tanggal ini tidak ada pada dataset kolam tersebut. Pilih tanggal lain.")
+                else:
+                    baris = cocok.iloc[0]
+                    tgl_t = tgl + pd.Timedelta(days=1)
+                    sb.caption(f"DOC {int(baris['DOC'])} → target: {tgl_t:%d/%m/%Y} (DOC {int(baris['DOC']) + 1})")
+
+    _INT = ('DOC', 'Luas', 'Suhu_Pagi', 'Suhu_Siang', 'Pakan')
+    _FMT = {'MBW': "%.3f", 'Size': "%.2f", 'Biomassa': "%.2f", 'pH_Pagi': "%.1f", 'pH_Siang': "%.1f"}
+
+    def _in(wadah, k, awal, step):
+        """number_input; bila tanggal dipilih, nilai awal diambil dari dataset (kunci widget ikut tanggal agar ter-reset)."""
+        if baris is None:
+            kw = dict(format=_FMT[k]) if k in ('pH_Pagi', 'pH_Siang') else {}
+            return wadah.number_input(KET[k][0], value=awal, step=step, help=KET[k][1], key=f"{k}_{pond}_manual", **kw)
+        if k in _INT:
+            v, st_, kw = int(round(float(baris[k]))), step, {}
+        else:
+            v, st_, kw = float(baris[k]), float(step), dict(format=_FMT[k])
+        return wadah.number_input(KET[k][0], value=v, step=st_, help=KET[k][1], key=f"{k}_{pond}_{tgl}", **kw)
+
     c1, c2 = sb.columns(2)
-    nilai['DOC'] = c1.number_input(KET['DOC'][0], value=AWAL['DOC'], step=1, help=KET['DOC'][1])
-    nilai['MBW'] = c2.number_input(KET['MBW'][0], value=AWAL['MBW'], step=1, help=KET['MBW'][1])
+    nilai['DOC'] = _in(c1, 'DOC', AWAL['DOC'], 1)
+    nilai['MBW'] = _in(c2, 'MBW', AWAL['MBW'], 0.1 if baris is not None else 1)
     c1, c2 = sb.columns(2)
-    nilai['Size'] = c1.number_input(KET['Size'][0], value=AWAL['Size'], step=1, help=KET['Size'][1])
-    nilai['Biomassa'] = c2.number_input(KET['Biomassa'][0], value=AWAL['Biomassa'], step=1, help=KET['Biomassa'][1])
-    nilai['Luas'] = sb.number_input(KET['Luas'][0], value=LUAS[pond], step=100, help=KET['Luas'][1])
+    nilai['Size'] = _in(c1, 'Size', AWAL['Size'], 1)
+    nilai['Biomassa'] = _in(c2, 'Biomassa', AWAL['Biomassa'], 1)
+    nilai['Luas'] = _in(sb, 'Luas', LUAS[pond], 100)
     c1, c2 = sb.columns(2)
-    nilai['pH_Pagi'] = c1.number_input(KET['pH_Pagi'][0], value=AWAL['pH_Pagi'], step=0.1, format="%.1f", help=KET['pH_Pagi'][1])
-    nilai['pH_Siang'] = c2.number_input(KET['pH_Siang'][0], value=AWAL['pH_Siang'], step=0.1, format="%.1f", help=KET['pH_Siang'][1])
+    nilai['pH_Pagi'] = _in(c1, 'pH_Pagi', AWAL['pH_Pagi'], 0.1)
+    nilai['pH_Siang'] = _in(c2, 'pH_Siang', AWAL['pH_Siang'], 0.1)
     c1, c2 = sb.columns(2)
-    nilai['Suhu_Pagi'] = c1.number_input(KET['Suhu_Pagi'][0], value=AWAL['Suhu_Pagi'], step=1, help=KET['Suhu_Pagi'][1])
-    nilai['Suhu_Siang'] = c2.number_input(KET['Suhu_Siang'][0], value=AWAL['Suhu_Siang'], step=1, help=KET['Suhu_Siang'][1])
+    nilai['Suhu_Pagi'] = _in(c1, 'Suhu_Pagi', AWAL['Suhu_Pagi'], 1)
+    nilai['Suhu_Siang'] = _in(c2, 'Suhu_Siang', AWAL['Suhu_Siang'], 1)
     if 'Pakan' in pp.FITUR:
-        nilai['Pakan'] = sb.number_input(KET['Pakan'][0], value=AWAL['Pakan'], step=1, help=KET['Pakan'][1])
+        nilai['Pakan'] = _in(sb, 'Pakan', AWAL['Pakan'], 1)
+    if baris is not None and int(nilai['DOC']) == int(baris['DOC']):
+        tgl_info = tgl
 else:
     _t = pd.read_csv(BASE / "contoh_data_harian.csv").head(3)
     for _k in pp.KOLOM_BERKAS:
@@ -164,7 +214,8 @@ if tombol and siap and not errors:
                             "Biomassa dipanen (kg)": round(dp['bio_panen'], 2),
                             "Biomassa sesudah panen (kg)": round(dp['bio_sesudah'], 2)}])
 
-    st.subheader(f"Hasil untuk Pond {pond} (data DOC {doc0}) – rekomendasi pakan DOC {doc_t}")
+    _tg = f", {tgl_info:%d/%m/%Y}" if tgl_info else ""
+    st.subheader(f"Hasil untuk Pond {pond} (data DOC {doc0}{_tg}) – rekomendasi pakan DOC {doc_t}")
     m1, m2, m3 = st.columns(3)
     m1.metric("Prediksi XGBoost", f"{pred:.1f} kg")
     m2.metric("Faktor koreksi fuzzy", f"{faktor_t:.3f}")
