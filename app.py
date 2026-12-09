@@ -208,7 +208,7 @@ if tombol and siap and not errors:
              "Tanggal target": f"{tgl_info + pd.Timedelta(days=1):%d/%m/%Y}"} if tgl_info else {})
     tab_df = pd.DataFrame([{**_tgl, "DOC target": doc_t, "Prediksi XGBoost (kg)": round(pred, 2),
                             "Panen parsial (%)": f"{float(panen):.2f}" if panen > 0 else "-",
-                            "Faktor koreksi": round(faktor_t, 4), "Pakan akhir (kg)": round(final, 2),
+                            "Faktor koreksi": round(faktor_t, 4), "XGBoost-Fuzzy akhir (kg)": round(final, 2),
                             "Populasi sebelum panen (ekor)": round(dp['pop_sebelum']),
                             "Populasi dipanen (ekor)": round(dp['pop_panen']),
                             "Populasi sesudah panen (ekor)": round(dp['pop_sesudah']),
