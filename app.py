@@ -1,4 +1,5 @@
 import io
+import re
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -28,6 +29,41 @@ def muat_dataset():
         return d.dropna(subset=["Pond", "Tanggal", "DOC"] + list(pp.FITUR))
     except Exception:
         return None
+
+
+@st.cache_data(show_spinner=False)
+def muat_populasi():
+    """Populasi aktual pada hari panen parsial (populasi_panen.csv). None bila berkas tidak ada."""
+    try:
+        return pd.read_csv(BASE / "populasi_panen.csv").set_index(["Pond", "DOC"])
+    except Exception:
+        return None
+
+
+def _pop(v):
+    """Angka populasi; teks berformat Indonesia seperti '235.889' dibaca 235889."""
+    if v is None:
+        return np.nan
+    if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool):
+        return float(v)
+    t = str(v).strip().replace(" ", "")
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")
+    return mb._ke_angka(t)
+
+
+def info_target(r):
+    """Persentase panen, tonase, dan populasi aktual pada hari target (baris DOC+1) bila tersedia di data; selain itu None."""
+    if r is None:
+        return None
+    def g(k, f=mb._ke_angka):
+        if k not in r.index:
+            return None
+        v = f(r[k])
+        return None if pd.isna(v) else float(v)
+    return dict(persen=g("Persentase_Panen"), tonase=g("Tonase_Panen"),
+                sebelum=g("Populasi_Sebelum_Panen", _pop), dipanen=g("Populasi_Dipanen", _pop),
+                sisa=g("Populasi_Sisa_Panen", _pop))
 
 
 LUAS = {2: 2500, 4: 2500, 7: 2500, 8: 2500, 9: 2500}
@@ -69,7 +105,7 @@ if halaman.startswith("🧪"):
 sb.divider()
 sb.header("Panel Masukan")
 mode = sb.radio("Mode masukan", ["Input manual", "Unggah berkas (CSV/Excel)"])
-nilai, pond, siap, tgl_info = {}, None, True, None
+nilai, pond, siap, tgl_info, tgt_info = {}, None, True, None, None
 with sb.expander("ℹ️ Keterangan istilah / fitur"):
     for _k in pp.FITUR:
         st.markdown(f"**{KET[_k][0]}**  \n{KET[_k][1]}")
@@ -131,6 +167,14 @@ if mode == "Input manual":
         nilai['Pakan'] = _in(sb, 'Pakan', AWAL['Pakan'], 1)
     if baris is not None and int(nilai['DOC']) == int(baris['DOC']):
         tgl_info = tgl
+        _rt = dk[dk["DOC"] == int(baris['DOC']) + 1]
+        if len(_rt):
+            _rt = _rt.iloc[0].copy()
+            _pd = muat_populasi()
+            if _pd is not None and (pond, int(_rt["DOC"])) in _pd.index:
+                for _k, _v in _pd.loc[(pond, int(_rt["DOC"]))].items():
+                    _rt[_k] = _v
+            tgt_info = info_target(_rt)
 else:
     _t = pd.read_csv(BASE / "contoh_data_harian.csv").head(3)
     for _k in pp.KOLOM_BERKAS:
@@ -171,6 +215,8 @@ else:
                                              help="Prediksi dibuat dari data pada DOC ini. Bawaan: hari terakhir yang datanya lengkap.")
                     baris = lengkap[lengkap["DOC"] == doc_pilih].iloc[-1]
                     nilai = {k: float(baris[k]) for k in pp.FITUR}
+                    _rt = df[(df["Pond"] == pond) & (df["DOC"] == doc_pilih + 1)]
+                    tgt_info = info_target(_rt.iloc[-1]) if len(_rt) else None
                     doc_akhir = df[df["Pond"] == pond]["DOC"].max()
                     if doc_akhir > opsi_doc[-1] and doc_pilih == opsi_doc[-1]:
                         sb.warning(f"Baris DOC {int(doc_akhir)} tidak lengkap, sehingga dipakai DOC {doc_pilih} "
@@ -184,7 +230,14 @@ else:
 
 sb.divider()
 sb.subheader("Rencana Panen Parsial")
-panen = sb.number_input("Persentase panen parsial pada hari target (%)", value=17, step=1, help=KET_PERSEN)
+if siap and tgt_info and tgt_info["persen"] is not None:
+    panen = sb.number_input("Persentase panen parsial pada hari target (%)", value=float(tgt_info["persen"]), step=1.0,
+                            format="%.2f", help=KET_PERSEN,
+                            key=f"panen_{mode}_{pond}_{int(nilai['DOC'])}")
+    sb.caption("Terisi dari dataset untuk hari target"
+               + (f" (panen {tgt_info['persen']:.2f}%)." if tgt_info["persen"] > 0 else " (tidak ada panen)."))
+else:
+    panen = sb.number_input("Persentase panen parsial pada hari target (%)", value=17, step=1, help=KET_PERSEN)
 tombol = sb.button("Prediksi Pakan", type="primary", width="stretch")
 
 # ------------------------------------------------------------------ UTAMA
@@ -205,6 +258,17 @@ if tombol and siap and not errors:
     faktor_t = pp.faktor_koreksi(pred, panen) if panen > 0 else 1.0
     final = pred * faktor_t
     dp = pp.dampak_panen(nilai['Biomassa'], nilai['Size'], panen, pp.TEBAR.get(pond))
+    if panen > 0 and tgt_info and tgt_info["sebelum"]:
+        # populasi aktual dari dataset pada hari panen (bukan perkiraan Biomassa x Size)
+        sebelum = tgt_info["sebelum"]
+        sama = (tgt_info["persen"] is not None and abs(panen - tgt_info["persen"]) < 0.005
+                and tgt_info["dipanen"] is not None)
+        dipanen = tgt_info["dipanen"] if sama else sebelum * panen / 100
+        mbw_p = (tgt_info["tonase"] * 1000 / tgt_info["dipanen"]
+                 if tgt_info["tonase"] and tgt_info["dipanen"] else float(nilai['MBW']))
+        bio_s, bio_p = sebelum * mbw_p / 1000, dipanen * mbw_p / 1000
+        dp = dict(pop_sebelum=sebelum, pop_panen=dipanen, pop_sesudah=sebelum - dipanen,
+                  bio_sebelum=bio_s, bio_panen=bio_p, bio_sesudah=bio_s - bio_p, dibatasi=False, aktual=True)
     _tgl = ({"Tanggal data": f"{tgl_info:%d/%m/%Y}",
              "Tanggal target": f"{tgl_info + pd.Timedelta(days=1):%d/%m/%Y}"} if tgl_info else {})
     tab_df = pd.DataFrame([{**_tgl, "DOC target": doc_t, "Prediksi XGBoost (kg)": round(pred, 2),
@@ -327,7 +391,13 @@ if tombol and siap and not errors:
         ax.bar_label(bars, fmt="%.0f", fontsize=9)
         ax.set_ylabel("Biomassa (kg)"); ax.grid(axis="y", alpha=.3)
         st.pyplot(fig, width="content"); plt.close(fig)
-        st.caption("Rumus: populasi sebelum panen = Biomassa × Size (ekor/kg), dibatasi maksimum populasi tebar kolam; "
+        if dp.get("aktual"):
+            st.caption("Populasi memakai data aktual dari dataset pada hari panen (kolom Populasi_Sebelum_Panen, "
+                       "Populasi_Dipanen, Populasi_Sisa_Panen). Biomassa = populasi × bobot rata-rata panen "
+                       "(Tonase_Panen ÷ Populasi_Dipanen). Jika persentase panen diubah dari nilai dataset, "
+                       "populasi dipanen dihitung ulang = persentase × populasi sebelum panen.")
+        else:
+          st.caption("Rumus: populasi sebelum panen = Biomassa × Size (ekor/kg), dibatasi maksimum populasi tebar kolam; "
                    "populasi dipanen = persentase panen × populasi sebelum panen; sesudah = sebelum − dipanen. "
                    "Biomassa dihitung dengan persentase yang sama (MBW dianggap seragam). "
                    "Ini **perkiraan** dari data hari input (DOC " + str(doc0) + "), bukan hasil sampling pada hari panen, "
