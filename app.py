@@ -99,9 +99,8 @@ if mode == "Input manual":
                     tgl_t = tgl + pd.Timedelta(days=1)
                     sb.caption(f"DOC {int(baris['DOC'])} → target: {tgl_t:%d/%m/%Y} (DOC {int(baris['DOC']) + 1})")
 
-    # MBW, Size, dan Biomassa ditampilkan sebagai bilangan bulat (tanpa koma)
-    _INT = ('DOC', 'MBW', 'Size', 'Biomassa', 'Luas', 'Suhu_Pagi', 'Suhu_Siang', 'Pakan')
-    _FMT = {'pH_Pagi': "%.1f", 'pH_Siang': "%.1f"}
+    _INT = ('DOC', 'Luas', 'Suhu_Pagi', 'Suhu_Siang', 'Pakan')
+    _FMT = {'MBW': "%.3f", 'Size': "%.2f", 'Biomassa': "%.2f", 'pH_Pagi': "%.1f", 'pH_Siang': "%.1f"}
 
     def _in(wadah, k, awal, step):
         """number_input; bila tanggal dipilih, nilai awal diambil dari dataset (kunci widget ikut tanggal agar ter-reset)."""
@@ -116,7 +115,7 @@ if mode == "Input manual":
 
     c1, c2 = sb.columns(2)
     nilai['DOC'] = _in(c1, 'DOC', AWAL['DOC'], 1)
-    nilai['MBW'] = _in(c2, 'MBW', AWAL['MBW'], 1)
+    nilai['MBW'] = _in(c2, 'MBW', AWAL['MBW'], 0.1 if baris is not None else 1)
     c1, c2 = sb.columns(2)
     nilai['Size'] = _in(c1, 'Size', AWAL['Size'], 1)
     nilai['Biomassa'] = _in(c2, 'Biomassa', AWAL['Biomassa'], 1)
